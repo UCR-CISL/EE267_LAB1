@@ -8,6 +8,7 @@
 
 """Example script to generate traffic in the simulation"""
 
+import os
 import time
 
 import carla
@@ -46,7 +47,7 @@ def main():
         '--host', metavar='H', default='127.0.0.1',
         help='IP of the host server (default: 127.0.0.1)')
     argparser.add_argument(
-        '-p', '--port', metavar='P', default=2000, type=int,
+        '-p', '--port', metavar='P', default=int(os.environ.get('CARLA_PORT', 2000)), type=int,
         help='TCP port to listen to (default: 2000)')
     argparser.add_argument(
         '-n', '--number-of-vehicles', metavar='N', default=30, type=int,
@@ -70,7 +71,7 @@ def main():
         '--generationw', metavar='G', default='All',
         help='restrict to certain pedestrian generation (values: "2","3","All" - default: "All")')
     argparser.add_argument(
-        '--tm-port', metavar='P', default=8000, type=int,
+        '--tm-port', metavar='P', default=int(os.environ.get('TM_PORT', 8000)), type=int,
         help='Port to communicate with TM (default: 8000)')
     argparser.add_argument(
         '--asynch', action='store_true',

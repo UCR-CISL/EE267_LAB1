@@ -988,10 +988,10 @@ def main():
         '--host', metavar='H', default='127.0.0.1',
         help='IP of the host server (default: 127.0.0.1)')
     argparser.add_argument(
-        '-p', '--port', metavar='P', default=2000, type=int,
+        '-p', '--port', metavar='P', default=int(os.environ.get('CARLA_PORT', 2000)), type=int,
         help='TCP port to listen to (default: 2000)')
     argparser.add_argument(
-        '--tm-port', metavar='P', default=8000, type=int,
+        '--tm-port', metavar='P', default=int(os.environ.get('TM_PORT', 8000)), type=int,
         help='Port to communicate with TM (default: 8000)')
     argparser.add_argument(
         '--res', metavar='WIDTHxHEIGHT', default='1280x720',
