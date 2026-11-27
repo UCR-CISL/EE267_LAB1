@@ -6,14 +6,11 @@
 # This work is licensed under the terms of the MIT license.
 # For a copy, see <https://opensource.org/licenses/MIT>.
 
-"""Example of automatic vehicle control from client side."""
-
-from __future__ import print_function
+"""Example of automatic vehicle control from client side, with a python defined agent"""
 
 import argparse
 import collections
 import datetime
-import glob
 import logging
 import math
 import os
@@ -37,17 +34,6 @@ try:
 except ImportError:
     raise RuntimeError(
         'cannot import numpy, make sure numpy package is installed')
-
-# ==============================================================================
-# -- Find CARLA module ---------------------------------------------------------
-# ==============================================================================
-try:
-    sys.path.append(glob.glob('../carla/dist/carla-*%d.%d-%s.egg' % (
-        sys.version_info.major,
-        sys.version_info.minor,
-        'win-amd64' if os.name == 'nt' else 'linux-x86_64'))[0])
-except IndexError:
-    pass
 
 # ==============================================================================
 # -- Add PythonAPI for release mode --------------------------------------------
@@ -293,7 +279,7 @@ class HUD(object):
         """Gets informations from the world at every tick"""
         self._server_clock.tick()
         self.server_fps = self._server_clock.get_fps()
-        self.frame = timestamp.frame_count
+        self.frame = timestamp.frame
         self.simulation_time = timestamp.elapsed_seconds
 
     def tick(self, world, clock):
@@ -779,7 +765,11 @@ class CameraManager(object):
                 continue
             image_boxes.append(image_box)
 
-        return np.array(image_boxes)
+        # Boxes can keep different numbers of visible corners; NumPy 2 refuses ragged arrays unless dtype=object
+        try:
+            return np.array(image_boxes)
+        except ValueError:
+            return np.array(image_boxes, dtype=object)
 
     def project_to_lidar_pygame(self, points):
         """Transform lidar points from LiDAR 3D coordinates to pygame BEV 2D plane
@@ -817,6 +807,9 @@ class CameraManager(object):
             reshape_gt_bbox = np.array(gt_bbox).reshape(-1, 3)
             sensor_gt_box = Transform.transform_with_matrix(reshape_gt_bbox, inv_matrix) 
             sensor_gt_box = np.array(sensor_gt_box).reshape(-1, gt_bbox.shape[1], 3)
+        if det_bbox is not None and np.asarray(det_bbox).ndim == 3 and np.asarray(det_bbox).shape[-1] == 2:
+            # (N, 4, 2) bird's-eye detections are scored by eval.py but have no height to draw
+            det_bbox = None
         if det_bbox is not None:
             reshape_det_bbox = np.array(det_bbox).reshape(-1, 3)
             sensor_det_box = Transform.transform_with_matrix(reshape_det_bbox, inv_matrix)
@@ -891,7 +884,7 @@ def game_loop(args):
         client = carla.Client(args.host, args.port)
         client.set_timeout(60.0)
 
-        traffic_manager = client.get_trafficmanager()
+        traffic_manager = client.get_trafficmanager(args.tm_port)
         sim_world = client.get_world()
 
         if args.sync:
@@ -989,60 +982,41 @@ def main():
     argparser = argparse.ArgumentParser(
         description='CARLA Automatic Control Client')
     argparser.add_argument(
-        '-v', '--verbose',
-        action='store_true',
-        dest='debug',
+        '-v', '--verbose', action='store_true', dest='debug',
         help='Print debug information')
     argparser.add_argument(
-        '--host',
-        metavar='H',
-        default='127.0.0.1',
+        '--host', metavar='H', default='127.0.0.1',
         help='IP of the host server (default: 127.0.0.1)')
     argparser.add_argument(
-        '-p', '--port',
-        metavar='P',
-        default=2000,
-        type=int,
+        '-p', '--port', metavar='P', default=2000, type=int,
         help='TCP port to listen to (default: 2000)')
     argparser.add_argument(
-        '--res',
-        metavar='WIDTHxHEIGHT',
-        default='1280x720',
+        '--tm-port', metavar='P', default=8000, type=int,
+        help='Port to communicate with TM (default: 8000)')
+    argparser.add_argument(
+        '--res', metavar='WIDTHxHEIGHT', default='1280x720',
         help='Window resolution (default: 1280x720)')
     argparser.add_argument(
-        '--sync',
-        action='store_true',
+        '--sync', action='store_true',
         help='Synchronous mode execution')
     argparser.add_argument(
-        '--filter',
-        metavar='PATTERN',
-        default='vehicle.*',
+        '--filter', metavar='PATTERN', default='vehicle.*',
         help='Actor filter (default: "vehicle.*")')
     argparser.add_argument(
-        '--generation',
-        metavar='G',
-        default='2',
-        help='restrict to certain actor generation (values: "1","2","All" - default: "2")')
+        '--generation', metavar='G', default='3',
+        help='restrict to certain actor generation (values: "1","2","3","All" - default: "3")')
     argparser.add_argument(
-        '-l', '--loop',
-        action='store_true',
-        dest='loop',
+        '-l', '--loop', action='store_true', dest='loop',
         help='Sets a new random destination upon reaching the previous one (default: False)')
     argparser.add_argument(
-        "-a", "--agent", type=str,
-        choices=["Behavior", "Basic", "Constant"],
-        help="select which agent to run",
-        default="Behavior")
+        "-a", "--agent", type=str, choices=["Behavior", "Basic", "Constant"], default="Behavior",
+        help="select which agent to run")
     argparser.add_argument(
-        '-b', '--behavior', type=str,
-        choices=["cautious", "normal", "aggressive"],
-        help='Choose one of the possible agent behaviors (default: normal) ',
-        default='normal')
+        '-b', '--behavior', type=str, choices=["cautious", "normal", "aggressive"], default='normal',
+        help='Choose one of the possible agent behaviors (default: normal)')
     argparser.add_argument(
-        '-s', '--seed',
-        help='Set seed for repeating executions (default: None)',
-        default=None,
-        type=int)
+        '-s', '--seed', default=None, type=int,
+        help='Set seed for repeating executions (default: None)')
 
     args = argparser.parse_args()
 

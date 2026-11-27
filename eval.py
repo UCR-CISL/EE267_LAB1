@@ -7,7 +7,6 @@ from collections import OrderedDict
 import os
 
 import numpy as np
-import torch
 from shapely.geometry import Polygon
 
 def voc_ap(rec, prec):
