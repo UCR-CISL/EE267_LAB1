@@ -194,7 +194,67 @@ def calculate_ap(result_stat, iou, global_sort_detections):
     return ap, mrec, mprec
 
 
-def eval_final_results(result_stat, global_sort_detections):
+def new_stat():
+    """Empty tp/fp/gt/score record for one class (or one class at one IoU threshold)."""
+    return {'tp': [], 'fp': [], 'gt': 0, 'score': []}
+
+
+def calculate_point_tp_fp(det_points, det_score, gt_points, stat, dist_thresh=2.0, match_state=False):
+    """
+    Match point detections (traffic lights, stop signs) to the ground truth of the current frame by distance.
+
+    Parameters
+    ----------
+    det_points : array-like, (N, 3) [x, y, z] or, with match_state, (N, 4) [x, y, z, state], world frame (m).
+    det_score : array-like, (N,) confidence of each detection.
+    gt_points : numpy.ndarray, ground truth in the same format.
+    stat : dict from new_stat(), updated in place.
+    dist_thresh : float, a detection is a true positive if an unmatched ground-truth point is within this
+        distance (3D, meters) and, with match_state, has the same state.
+    """
+    dim = 4 if match_state else 3
+    gt = np.asarray(gt_points, dtype=float).reshape(-1, dim)
+    det = np.asarray(det_points if det_points is not None else [], dtype=float).reshape(-1, dim)
+    score = np.asarray(det_score if det_score is not None else np.ones(len(det)), dtype=float).reshape(-1)
+    if len(score) != len(det):
+        score = np.ones(len(det))
+    free = np.ones(len(gt), dtype=bool)
+    tp, fp = [], []
+    for i in np.argsort(-score):
+        ok = free.copy()
+        if match_state:
+            ok &= gt[:, 3] == det[i, 3]
+        d = np.linalg.norm(gt[:, :3] - det[i, :3], axis=1) if len(gt) else np.array([])
+        d = np.where(ok, d, np.inf)
+        if len(d) and d.min() <= dist_thresh:
+            free[int(np.argmin(d))] = False
+            tp.append(1); fp.append(0)
+        else:
+            tp.append(0); fp.append(1)
+    stat['tp'] += tp
+    stat['fp'] += fp
+    stat['score'] += score[np.argsort(-score)].tolist()
+    stat['gt'] += len(gt)
+
+
+def _ap_or_none(stat, global_sort_detections=True):
+    """AP of one stat record, or None when the class never appeared within range (AP undefined)."""
+    if stat['gt'] == 0:
+        return None
+    return calculate_ap({'s': {k: (list(v) if isinstance(v, list) else v) for k, v in stat.items()}}, 's',
+                        global_sort_detections)[0]
+
+
+def _fmt(v):
+    return 'n/a' if v is None else '%.3f' % v
+
+
+def _mean(values):
+    values = [v for v in values if v is not None]
+    return sum(values) / len(values) if values else None
+
+
+def eval_final_results(result_stat, global_sort_detections, class_stats=None, bonus_stats=None):
     dump_dict = {}
 
     ap_30, mrec_30, mpre_30 = calculate_ap(result_stat, 0.30, global_sort_detections)
@@ -219,3 +279,20 @@ def eval_final_results(result_stat, global_sort_detections):
           'The Average Precision at IOU 0.5 is %.2f, \n'
           'The Average Precision at IOU 0.7 is %.2f. \n'
           '=========================================\n' % (ap_30, ap_50, ap_70))
+
+    if class_stats is not None:
+        # Per class: AP averaged over IoU 0.3 / 0.5 / 0.7. Leaderboard rank: mandatory mAP, then bonus mAP.
+        per_class = {name: _mean([_ap_or_none(st[iou], global_sort_detections) for iou in (0.3, 0.5, 0.7)])
+                     for name, st in class_stats.items()}
+        print('Vehicle AP (mean over IoU 0.3/0.5/0.7): %s' % _fmt(per_class.get('vehicle')))
+        print('Pedestrian AP (mean over IoU 0.3/0.5/0.7): %s' % _fmt(per_class.get('pedestrian')))
+        print('Mandatory mAP (vehicle, pedestrian): %s' % _fmt(_mean(per_class.values())))
+        dump_dict['class_ap'] = per_class
+    if bonus_stats is not None:
+        tl = _ap_or_none(bonus_stats['traffic_light'], global_sort_detections)
+        ss = _ap_or_none(bonus_stats['stop_sign'], global_sort_detections)
+        print('Traffic light AP (bonus; within 2 m and correct state): %s' % _fmt(tl))
+        print('Stop sign AP (bonus; within 2 m): %s' % _fmt(ss))
+        print('Bonus mAP (traffic light, stop sign): %s' % _fmt(_mean([tl, ss])))
+        print('=========================================')
+        dump_dict.update({'traffic_light_ap': tl, 'stop_sign_ap': ss})

@@ -13,7 +13,7 @@ import math
 import random
 import numpy as np
 import carla
-from eval import box_2_polygon, caluclate_tp_fp, eval_final_results
+from eval import box_2_polygon, caluclate_tp_fp, eval_final_results, new_stat, calculate_point_tp_fp
 from agents.navigation.basic_agent import BasicAgent
 from agents.navigation.local_planner import RoadOption
 from agents.navigation.behavior_types import Cautious, Aggressive, Normal
@@ -81,11 +81,21 @@ class BehaviorAgent(BasicAgent):
                             0.5: {'tp': [], 'fp': [], 'gt': 0, 'score': []},                
                             0.7: {'tp': [], 'fp': [], 'gt': 0, 'score': []}}\
         
+        # Per-class results (vehicle, pedestrian; each at IoU 0.3/0.5/0.7) and the bonus classes
+        self.class_stat = {name: {iou: new_stat() for iou in (0.3, 0.5, 0.7)} for name in ('vehicle', 'pedestrian')}
+        self.bonus_stat = {'traffic_light': new_stat(), 'stop_sign': new_stat()}
+        # Ground truth for the bonus classes: traffic-light heads (with state) and stop-sign meshes
+        self._traffic_lights = list(self._world.get_actors().filter('traffic.traffic_light*'))
+        self._stop_signs = np.array([[o.bounding_box.location.x, o.bounding_box.location.y, o.bounding_box.location.z]
+                                     for o in self._world.get_environment_objects(carla.CityObjectLabel.TrafficSigns)
+                                     if 'stop' in o.name.lower()]).reshape(-1, 3)
+
         # Bounding boxes
         self.bbox = {}
 
     def destroy(self):
-        eval_final_results(self.result_stat, global_sort_detections=True)
+        eval_final_results(self.result_stat, global_sort_detections=True,
+                           class_stats=self.class_stat, bonus_stats=self.bonus_stat)
         
 
     def sensors(self):  # pylint: disable=no-self-use
@@ -380,6 +390,28 @@ class BehaviorAgent(BasicAgent):
         return detection_results
 
 
+    LIGHT_STATE = {carla.TrafficLightState.Red: 0, carla.TrafficLightState.Yellow: 1,
+                   carla.TrafficLightState.Green: 2}
+
+    def gt_traffic(self, max_dist=50.0):
+        """Ground truth for the bonus classes within max_dist of the ego vehicle (world frame, meters):
+        traffic-light heads as (M, 4) [x, y, z, state] with state 0 red, 1 yellow, 2 green (lights that are off are
+        skipped), and stop signs as (K, 3) [x, y, z] (center of the sign)."""
+        ego = self._vehicle.get_location()
+        ego = np.array([ego.x, ego.y, ego.z])
+        lights = []
+        for tl in self._traffic_lights:
+            state = self.LIGHT_STATE.get(tl.get_state())
+            if state is None:
+                continue
+            for box in tl.get_light_boxes():
+                p = np.array([box.location.x, box.location.y, box.location.z])
+                if np.linalg.norm(p - ego) <= max_dist:
+                    lights.append([p[0], p[1], p[2], state])
+        signs = self._stop_signs[np.linalg.norm(self._stop_signs - ego, axis=1) <= max_dist] \
+            if len(self._stop_signs) else self._stop_signs
+        return np.array(lights).reshape(-1, 4), signs
+
     def run_step(self, debug=False):
         """
         Execute one step of navigation.
@@ -410,6 +442,29 @@ class BehaviorAgent(BasicAgent):
         caluclate_tp_fp(det_boxes, det_score, gt_detections["det_boxes"], self.result_stat, iou_thresh=0.3)
         caluclate_tp_fp(det_boxes, det_score, gt_detections["det_boxes"], self.result_stat, iou_thresh=0.5)
         caluclate_tp_fp(det_boxes, det_score, gt_detections["det_boxes"], self.result_stat, iou_thresh=0.7)
+
+        # Per class (cyclists, class 2, count as vehicles: CARLA bicycles are vehicles)
+        gt_class = np.asarray(gt_detections["det_class"]).reshape(-1)
+        has_dets = "det_boxes" in detections and len(detections["det_boxes"]) > 0
+        det_class = np.asarray(detections.get("det_class", []), dtype=int).reshape(-1) if has_dets else np.array([])
+        if has_dets and len(det_class) != len(det_boxes):
+            det_class = np.zeros(len(det_boxes), dtype=int)      # no usable classes: all treated as vehicles
+        for name, classes in (('vehicle', (0, 2)), ('pedestrian', (1,))):
+            gt_sel = gt_detections["det_boxes"][np.isin(gt_class, classes)] if len(gt_class) else gt_detections["det_boxes"]
+            if has_dets:
+                sel = np.isin(det_class, classes)
+                d_boxes, d_score = np.asarray(det_boxes)[sel], np.asarray(det_score).reshape(-1)[sel]
+            else:
+                d_boxes, d_score = None, None
+            for iou in (0.3, 0.5, 0.7):
+                caluclate_tp_fp(d_boxes, d_score, gt_sel, self.class_stat[name], iou_thresh=iou)
+
+        # Bonus: traffic lights (position + state) and stop signs (position), matched within 2 m
+        gt_lights, gt_signs = self.gt_traffic()
+        calculate_point_tp_fp(detections.get("traffic_lights"), detections.get("traffic_light_score"), gt_lights,
+                              self.bonus_stat['traffic_light'], dist_thresh=2.0, match_state=True)
+        calculate_point_tp_fp(detections.get("stop_signs"), detections.get("stop_sign_score"), gt_signs,
+                              self.bonus_stat['stop_sign'], dist_thresh=2.0)
 
         self._update_information()
 
