@@ -800,6 +800,11 @@ class CameraManager(object):
         if not self:
             return
         
+        # No objects in range (or no detections): nothing to draw
+        if gt_bbox is not None and len(gt_bbox) == 0:
+            gt_bbox = None
+        if det_bbox is not None and len(det_bbox) == 0:
+            det_bbox = None
         inv_matrix = np.array(self.sensor.get_transform().get_inverse_matrix())
         sensor_gt_box = None
         sensor_det_box = None
@@ -813,7 +818,7 @@ class CameraManager(object):
         if det_bbox is not None:
             reshape_det_bbox = np.array(det_bbox).reshape(-1, 3)
             sensor_det_box = Transform.transform_with_matrix(reshape_det_bbox, inv_matrix)
-            sensor_det_box = np.array(sensor_det_box).reshape(-1, det_bbox.shape[1], 3)
+            sensor_det_box = np.array(sensor_det_box).reshape(-1, np.asarray(det_bbox).shape[1], 3)
 
         if self.sensors[self.index][0].startswith('sensor.lidar'):
             points = np.frombuffer(image.raw_data, dtype=np.dtype('f4'))
@@ -901,6 +906,8 @@ def game_loop(args):
 
         hud = HUD(args.width, args.height)
         world = World(client.get_world(), hud, args)
+        if args.weather:
+            world.world.set_weather(getattr(carla.WeatherParameters, args.weather))
         controller = KeyboardControl(world)
         if args.agent == "Basic":
             agent = BasicAgent(world.player, 30)
@@ -913,6 +920,7 @@ def game_loop(args):
             agent.follow_speed_limits(True)
         elif args.agent == "Behavior":
             agent = BehaviorAgent(world.player, behavior=args.behavior)
+            agent.drive_on_gt = args.drive_on_gt
         
         world.camera_manager.add_sensor(agent.sensors())
 
@@ -1018,6 +1026,13 @@ def main():
         '-s', '--seed', default=None, type=int,
         help='Set seed for repeating executions (default: None)')
 
+    argparser.add_argument(
+        '--weather', default=None, metavar='PRESET',
+        help='Weather preset of carla.WeatherParameters, e.g. ClearNoon, WetCloudySunset (default: keep the map weather)')
+    argparser.add_argument(
+        '--drive-on-gt', action='store_true',
+        help='Avoid obstacles with ground truth instead of your detections, so the detector does not affect driving '
+             '(graded runs use this; the detector is still evaluated)')
     args = argparser.parse_args()
 
     args.width, args.height = [int(x) for x in args.res.split('x')]

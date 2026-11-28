@@ -36,6 +36,8 @@ class BehaviorAgent(BasicAgent):
     are encoded in the agent, from cautious to a more aggressive ones.
     """
 
+    drive_on_gt = False  # set by automatic_control.py --drive-on-gt
+
     def __init__(self, vehicle, behavior='normal', opt_dict={}, map_inst=None, grp_inst=None):
         """
         Constructor method.
@@ -411,6 +413,10 @@ class BehaviorAgent(BasicAgent):
 
         self._update_information()
 
+        # Obstacle avoidance uses your detections, or the ground truth with --drive-on-gt (graded runs), so that
+        # every submission is evaluated on the same drive.
+        avoid_detections = gt_detections if self.drive_on_gt else detections
+
         control = None
         if self._behavior.tailgate_counter > 0:
             self._behavior.tailgate_counter -= 1
@@ -426,7 +432,7 @@ class BehaviorAgent(BasicAgent):
         walker_state, walker, w_distance = self.pedestrian_avoid_manager(ego_vehicle_wp)
 
         if walker_state:
-            if self.actor_detected(walker, detections, 1):
+            if self.actor_detected(walker, avoid_detections, 1):
                 # Distance is computed from the center of the two cars,
                 # we use bounding boxes to calculate the actual distance
                 distance = w_distance - max(
@@ -441,7 +447,7 @@ class BehaviorAgent(BasicAgent):
         vehicle_state, vehicle, distance = self.collision_and_car_avoid_manager(ego_vehicle_wp)
 
         if vehicle_state:
-            if self.actor_detected(vehicle, detections, 0):
+            if self.actor_detected(vehicle, avoid_detections, 0):
                 # Distance is computed from the center of the two cars,
                 # we use bounding boxes to calculate the actual distance
                 distance = distance - max(
