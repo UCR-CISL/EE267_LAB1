@@ -40,7 +40,7 @@ def convert_format(boxes_array):
     Parameters
     ----------
     boxes_array : np.ndarray
-        (N, 4, 2) or (N, 8, 3).
+        (N, 8, 3): the first 4 corners go around one horizontal face of the box.
 
     Returns
     -------
@@ -78,6 +78,22 @@ def compute_iou(box, boxes):
 
     return np.array(iou, dtype=np.float32)
 
+def compute_iou_3d(box, boxes):
+    """
+    3D IoU between one box and a list of boxes, all (8, 3) corner arrays of upright boxes (yaw only): the
+    footprint is the polygon of the first 4 corners, the height range is the min / max z of all 8 corners.
+    """
+    poly, z0, z1 = box_2_polygon(box), box[:, 2].min(), box[:, 2].max()
+    vol = poly.area * (z1 - z0)
+    ious = []
+    for b in boxes:
+        pb, b0, b1 = box_2_polygon(b), b[:, 2].min(), b[:, 2].max()
+        inter = poly.intersection(pb).area * max(0.0, min(z1, b1) - max(z0, b0))
+        union = vol + pb.area * (b1 - b0) - inter
+        ious.append(inter / union if union > 0 else 0.0)
+    return np.array(ious, dtype=np.float32)
+
+
 def caluclate_tp_fp(det_boxes, det_score, gt_boxes, result_stat, iou_thresh):
     """
     Calculate the true positive and false positive numbers of the current
@@ -86,7 +102,7 @@ def caluclate_tp_fp(det_boxes, det_score, gt_boxes, result_stat, iou_thresh):
     Parameters
     ----------
     det_boxes : numpy.ndarray
-        The detection bounding box, shape (N, 8, 3) or (N, 4, 2).
+        The detection bounding box corners, shape (N, 8, 3). IoU is the 3D IoU (footprint x height).
     det_score : numpy.ndarray
         The confidence score for each preditect bounding box.
     gt_boxes : numpy.ndarray
@@ -104,15 +120,14 @@ def caluclate_tp_fp(det_boxes, det_score, gt_boxes, result_stat, iou_thresh):
         # sort the prediction bounding box by score
         score_order_descend = np.argsort(-det_score)
         det_score = det_score[score_order_descend] # from high to low
-        det_polygon_list = list(convert_format(det_boxes))
-        gt_polygon_list = list(convert_format(gt_boxes))
+        gt_list = [np.asarray(b, dtype=float) for b in gt_boxes]
 
-        # match prediction and gt bounding box
+        # match prediction and gt bounding box (3D IoU)
         for i in range(score_order_descend.shape[0]):
-            det_polygon = det_polygon_list[score_order_descend[i]]
-            ious = compute_iou(det_polygon, gt_polygon_list)
+            det_box = np.asarray(det_boxes[score_order_descend[i]], dtype=float)
+            ious = compute_iou_3d(det_box, gt_list) if gt_list else np.array([])
 
-            if len(gt_polygon_list) == 0 or np.max(ious) < iou_thresh:
+            if len(gt_list) == 0 or np.max(ious) < iou_thresh:
                 fp.append(1)
                 tp.append(0)
                 continue
@@ -120,8 +135,8 @@ def caluclate_tp_fp(det_boxes, det_score, gt_boxes, result_stat, iou_thresh):
             fp.append(0)
             tp.append(1)
 
-            gt_index = np.argmax(ious)
-            gt_polygon_list.pop(gt_index)
+            gt_index = int(np.argmax(ious))
+            gt_list.pop(gt_index)
 
         result_stat[iou_thresh]['score'] += det_score.tolist()
 

@@ -55,7 +55,9 @@ class Detector:
                     The lidar data, shape (N, 4)
             Output: a dictionary of detected objects in global coordinates
                 det_boxes : numpy.ndarray
-                    The detection bounding box, shape (N, 8, 3) or (N, 4, 2).
+                    The 3D detection bounding box corners, shape (N, 8, 3), world frame (meters). Corner order as
+                    in the ground truth: one horizontal face first (4 corners going around the box), then the
+                    other face in the same order. Scored with 3D IoU (footprint x height).
                 det_class : numpy.ndarray
                     The object class for each predicted bounding box, shape (N, 1) corresponding to the above bounding box. 
                     0 for vehicle, 1 for pedestrian, 2 for cyclist.

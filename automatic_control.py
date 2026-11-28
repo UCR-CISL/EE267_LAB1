@@ -812,9 +812,8 @@ class CameraManager(object):
             reshape_gt_bbox = np.array(gt_bbox).reshape(-1, 3)
             sensor_gt_box = Transform.transform_with_matrix(reshape_gt_bbox, inv_matrix) 
             sensor_gt_box = np.array(sensor_gt_box).reshape(-1, gt_bbox.shape[1], 3)
-        if det_bbox is not None and np.asarray(det_bbox).ndim == 3 and np.asarray(det_bbox).shape[-1] == 2:
-            # (N, 4, 2) bird's-eye detections are scored by eval.py but have no height to draw
-            det_bbox = None
+        if det_bbox is not None and (np.asarray(det_bbox).ndim != 3 or np.asarray(det_bbox).shape[1:] != (8, 3)):
+            det_bbox = None     # not (N, 8, 3) box corners: ignored by the evaluation too
         if det_bbox is not None:
             reshape_det_bbox = np.array(det_bbox).reshape(-1, 3)
             sensor_det_box = Transform.transform_with_matrix(reshape_det_bbox, inv_matrix)

@@ -426,9 +426,17 @@ class BehaviorAgent(BasicAgent):
         # Evaluate detection results
         det_boxes = np.array([[[0,0,0],[0,1,0],[1,1,0],[1,0,0],[0,0,1],[0,1,1],[1,1,1],[1,0,1]]])
         det_score = np.array([0])
-        if "det_boxes" in detections:
-            det_boxes = detections["det_boxes"]
-        if "det_score" in detections:
+        if "det_boxes" in detections and len(detections["det_boxes"]) > 0:
+            boxes = np.asarray(detections["det_boxes"], dtype=float)
+            if boxes.ndim != 3 or boxes.shape[1:] != (8, 3):
+                if not getattr(self, "_warned_box_shape", False):
+                    print("WARNING: det_boxes must be 3D box corners of shape (N, 8, 3), got %s; detections are "
+                          "ignored" % (boxes.shape,))
+                    self._warned_box_shape = True
+                detections = {k: v for k, v in detections.items() if k not in ("det_boxes", "det_class", "det_score")}
+            else:
+                det_boxes = boxes
+        if "det_boxes" in detections and "det_score" in detections:
             det_score = detections["det_score"]
         
         frame_number = next(iter(sensor_data.values()))[0]
