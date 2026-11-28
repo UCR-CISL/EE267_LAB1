@@ -52,6 +52,7 @@ from agents.navigation.constant_velocity_agent import ConstantVelocityAgent  # p
 from agents.navigation.agent_wrapper import AgentWrapper  # pylint: disable=import-error
 
 from utils.transform import Transform
+from utils.traffic import Traffic
 from utils.pygame_drawing import PyGameDrawing
 import pdb
 # ==============================================================================
@@ -880,6 +881,7 @@ def game_loop(args):
     pygame.font.init()
     world = None
     agent_wrapper = None
+    traffic = None
 
     try:
         if args.seed:
@@ -907,6 +909,10 @@ def game_loop(args):
         world = World(client.get_world(), hud, args)
         if args.weather:
             world.world.set_weather(getattr(carla.WeatherParameters, args.weather))
+        if args.vehicles or args.walkers:
+            traffic = Traffic(client, world.world, traffic_manager, args.vehicles, args.walkers,
+                              args.seed if args.traffic_seed is None else args.traffic_seed,
+                              avoid=world.player.get_location())
         controller = KeyboardControl(world)
         if args.agent == "Basic":
             agent = BasicAgent(world.player, 30)
@@ -963,6 +969,8 @@ def game_loop(args):
                 world.player.apply_control(control)
 
     finally:
+        if traffic is not None:
+            traffic.destroy()
         if agent_wrapper is not None:
             agent_wrapper.cleanup()
             agent_wrapper = None
@@ -1004,8 +1012,20 @@ def main():
         '--res', metavar='WIDTHxHEIGHT', default='1280x720',
         help='Window resolution (default: 1280x720)')
     argparser.add_argument(
-        '--sync', action='store_true',
-        help='Synchronous mode execution')
+        '--sync', action='store_true', default=True,
+        help='Synchronous mode execution (the default; kept for old commands)')
+    argparser.add_argument(
+        '--async', action='store_false', dest='sync',
+        help='Asynchronous mode (not recommended: runs are no longer repeatable)')
+    argparser.add_argument(
+        '--vehicles', default=40, type=int,
+        help='Number of background vehicles (default: 40; 0 for none)')
+    argparser.add_argument(
+        '--walkers', default=40, type=int,
+        help='Number of pedestrians (default: 40; 0 for none)')
+    argparser.add_argument(
+        '--traffic-seed', default=None, type=int,
+        help='Seed of the background traffic (default: the same as --seed)')
     argparser.add_argument(
         '--filter', metavar='PATTERN', default='vehicle.*',
         help='Actor filter (default: "vehicle.*")')
@@ -1022,8 +1042,8 @@ def main():
         '-b', '--behavior', type=str, choices=["cautious", "normal", "aggressive"], default='normal',
         help='Choose one of the possible agent behaviors (default: normal)')
     argparser.add_argument(
-        '-s', '--seed', default=None, type=int,
-        help='Set seed for repeating executions (default: None)')
+        '-s', '--seed', default=1, type=int,
+        help='Route seed: start point, destination, car and traffic (default: 1, the development route)')
 
     argparser.add_argument(
         '--weather', default=None, metavar='PRESET',
